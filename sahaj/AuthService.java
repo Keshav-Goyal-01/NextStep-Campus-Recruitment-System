@@ -19,7 +19,6 @@ import java.util.List;
 public class AuthService {
 
     public static final String OFFICER_ACTIVATION_CODE = "123456";
-
     private final UserDAO userDAO;
     private final StudentDAO studentDAO;
 
@@ -54,28 +53,32 @@ public class AuthService {
     }
 
     public Student registerStudent(String username, String password, String email,
-                                   String studentId, String fullName,
-                                   String branch, double cgpa, int graduationYear) throws SQLException {
+            String studentId, String fullName,
+            String branch, double cgpa, int graduationYear) throws SQLException {
         return registerStudent(username, password, email, studentId, fullName, "N/A",
                 branch, cgpa, 0, graduationYear, Collections.emptyList());
     }
 
     public Student registerStudent(String username, String password, String email,
-                                   String studentId, String fullName,
-                                   String branch, double cgpa, int graduationYear,
-                                   List<String> skills) throws SQLException {
+            String studentId, String fullName,
+            String branch, double cgpa, int graduationYear,
+            List<String> skills) throws SQLException {
         return registerStudent(username, password, email, studentId, fullName, "N/A",
                 branch, cgpa, 0, graduationYear, skills);
     }
 
     public Student registerStudent(String username, String password, String email,
-                                   String studentId, String fullName, String phone,
-                                   String branch, double cgpa, int activeBacklogs,
-                                   int graduationYear, List<String> skills) throws SQLException {
-        validateStudentInput(username, password, email, studentId, fullName, phone, branch, cgpa, activeBacklogs, graduationYear);
-        if (userDAO.existsByUsername(username)) throw new IllegalArgumentException("Username is already taken.");
-        if (userDAO.existsByEmail(email)) throw new IllegalArgumentException("Email is already registered.");
-        if (studentDAO.existsByStudentId(studentId)) throw new IllegalArgumentException("Student ID / USN is already registered.");
+            String studentId, String fullName, String phone,
+            String branch, double cgpa, int activeBacklogs,
+            int graduationYear, List<String> skills) throws SQLException {
+        validateStudentInput(username, password, email, studentId, fullName, phone, branch, cgpa, activeBacklogs,
+                graduationYear);
+        if (userDAO.existsByUsername(username))
+            throw new IllegalArgumentException("Username is already taken.");
+        if (userDAO.existsByEmail(email))
+            throw new IllegalArgumentException("Email is already registered.");
+        if (studentDAO.existsByStudentId(studentId))
+            throw new IllegalArgumentException("Student ID / USN is already registered.");
 
         String passwordHash = hashPassword(password);
         try (Connection conn = DatabaseConnection.getConnection()) {
@@ -85,7 +88,8 @@ public class AuthService {
                 if (!userDAO.createUser(conn, user) || user.getId() == 0) {
                     throw new SQLException("Failed to create user record.");
                 }
-                Student student = new Student(user.getId(), studentId, fullName, phone, branch, cgpa, activeBacklogs, graduationYear);
+                Student student = new Student(user.getId(), studentId, fullName, phone, branch, cgpa, activeBacklogs,
+                        graduationYear);
                 if (!studentDAO.createStudent(conn, student) || student.getId() == 0) {
                     throw new SQLException("Failed to create student profile.");
                 }
@@ -108,19 +112,30 @@ public class AuthService {
     }
 
     private void validateStudentInput(String username, String password, String email, String studentId,
-                                      String fullName, String phone, String branch,
-                                      double cgpa, int backlogs, int gradYear) {
-        if (!ValidationUtil.isValidUsername(username)) throw new IllegalArgumentException("Username must be 3-30 alphanumeric characters.");
-        if (!ValidationUtil.isValidPassword(password)) throw new IllegalArgumentException("Password must be at least 6 characters.");
-        if (!ValidationUtil.isValidEmail(email)) throw new IllegalArgumentException("Invalid email format.");
-        if (ValidationUtil.isNullOrBlank(studentId)) throw new IllegalArgumentException("Student ID / USN cannot be empty.");
-        if (ValidationUtil.isNullOrBlank(fullName)) throw new IllegalArgumentException("Full name cannot be empty.");
-        if (ValidationUtil.isNullOrBlank(phone)) throw new IllegalArgumentException("Phone number cannot be empty.");
-        if (!"N/A".equals(phone) && !ValidationUtil.isValidPhone(phone)) throw new IllegalArgumentException("Phone number must be 10 digits.");
-        if (ValidationUtil.isNullOrBlank(branch)) throw new IllegalArgumentException("Branch cannot be empty.");
-        if (!ValidationUtil.isValidCgpa(cgpa)) throw new IllegalArgumentException("CGPA must be between 0.00 and 10.00.");
-        if (!ValidationUtil.isValidBacklogs(backlogs)) throw new IllegalArgumentException("Active backlogs cannot be negative.");
-        if (!ValidationUtil.isValidGraduationYear(gradYear)) throw new IllegalArgumentException("Graduation year must be between 2020 and 2035.");
+            String fullName, String phone, String branch,
+            double cgpa, int backlogs, int gradYear) {
+        if (!ValidationUtil.isValidUsername(username))
+            throw new IllegalArgumentException("Username must be 3-30 alphanumeric characters.");
+        if (!ValidationUtil.isValidPassword(password))
+            throw new IllegalArgumentException("Password must be at least 6 characters.");
+        if (!ValidationUtil.isValidEmail(email))
+            throw new IllegalArgumentException("Invalid email format.");
+        if (ValidationUtil.isNullOrBlank(studentId))
+            throw new IllegalArgumentException("Student ID / USN cannot be empty.");
+        if (ValidationUtil.isNullOrBlank(fullName))
+            throw new IllegalArgumentException("Full name cannot be empty.");
+        if (ValidationUtil.isNullOrBlank(phone))
+            throw new IllegalArgumentException("Phone number cannot be empty.");
+        if (!"N/A".equals(phone) && !ValidationUtil.isValidPhone(phone))
+            throw new IllegalArgumentException("Phone number must be 10 digits.");
+        if (ValidationUtil.isNullOrBlank(branch))
+            throw new IllegalArgumentException("Branch cannot be empty.");
+        if (!ValidationUtil.isValidCgpa(cgpa))
+            throw new IllegalArgumentException("CGPA must be between 0.00 and 10.00.");
+        if (!ValidationUtil.isValidBacklogs(backlogs))
+            throw new IllegalArgumentException("Active backlogs cannot be negative.");
+        if (!ValidationUtil.isValidGraduationYear(gradYear))
+            throw new IllegalArgumentException("Graduation year must be between 2020 and 2035.");
     }
 
     public boolean isOfficerActivationConfigured() {
@@ -132,21 +147,28 @@ public class AuthService {
     }
 
     public User registerPlacementOfficer(String officerId, String fullName, String email,
-                                         String username, String password, String activationCode) throws SQLException {
+            String username, String password, String activationCode) throws SQLException {
         if (!verifyOfficerActivationCode(activationCode)) {
             throw new IllegalArgumentException("Invalid 6-digit activation code.");
         }
-        if (ValidationUtil.isNullOrBlank(officerId)) throw new IllegalArgumentException("Officer ID cannot be empty.");
-        if (ValidationUtil.isNullOrBlank(fullName)) throw new IllegalArgumentException("Full name cannot be empty.");
+        if (ValidationUtil.isNullOrBlank(officerId))
+            throw new IllegalArgumentException("Officer ID cannot be empty.");
+        if (ValidationUtil.isNullOrBlank(fullName))
+            throw new IllegalArgumentException("Full name cannot be empty.");
         return registerPlacementOfficer(username, password, email);
     }
 
     public User registerPlacementOfficer(String username, String password, String email) throws SQLException {
-        if (!ValidationUtil.isValidUsername(username)) throw new IllegalArgumentException("Username must be 3-30 alphanumeric characters.");
-        if (!ValidationUtil.isValidPassword(password)) throw new IllegalArgumentException("Password must be at least 6 characters.");
-        if (!ValidationUtil.isValidEmail(email)) throw new IllegalArgumentException("Invalid email format.");
-        if (userDAO.existsByUsername(username)) throw new IllegalArgumentException("Username is already taken.");
-        if (userDAO.existsByEmail(email)) throw new IllegalArgumentException("Email is already registered.");
+        if (!ValidationUtil.isValidUsername(username))
+            throw new IllegalArgumentException("Username must be 3-30 alphanumeric characters.");
+        if (!ValidationUtil.isValidPassword(password))
+            throw new IllegalArgumentException("Password must be at least 6 characters.");
+        if (!ValidationUtil.isValidEmail(email))
+            throw new IllegalArgumentException("Invalid email format.");
+        if (userDAO.existsByUsername(username))
+            throw new IllegalArgumentException("Username is already taken.");
+        if (userDAO.existsByEmail(email))
+            throw new IllegalArgumentException("Email is already registered.");
 
         User officer = new User(username.trim(), hashPassword(password), Role.PLACEMENT_OFFICER, email.trim());
         if (!userDAO.createUser(officer) || officer.getId() == 0) {
