@@ -81,6 +81,31 @@ public class CompanyDAO {
     }
 
     /**
+     * Registers a new partner company in MySQL.
+     */
+    public Company createCompany(Company company) throws SQLException {
+        if (company == null || company.getName() == null || company.getName().trim().isEmpty()) {
+            throw new IllegalArgumentException("Company name cannot be empty.");
+        }
+        String sql = "INSERT INTO companies (name, industry, email, location, website) VALUES (?, ?, ?, ?, ?)";
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+            stmt.setString(1, company.getName().trim());
+            stmt.setString(2, company.getIndustry() != null ? company.getIndustry().trim() : "Technology");
+            stmt.setString(3, company.getEmail() != null ? company.getEmail().trim() : "events@company.example.com");
+            stmt.setString(4, company.getLocation() != null ? company.getLocation().trim() : "Campus");
+            stmt.setString(5, company.getWebsite() != null ? company.getWebsite().trim() : null);
+            stmt.executeUpdate();
+            try (ResultSet keys = stmt.getGeneratedKeys()) {
+                if (keys.next()) {
+                    company.setId(keys.getInt(1));
+                }
+            }
+        }
+        return company;
+    }
+
+    /**
      * Updates an existing partner company record.
      *
      * @param company Company entity with updated fields

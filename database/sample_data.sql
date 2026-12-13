@@ -94,3 +94,52 @@ UNION ALL
 SELECT j.id, 'Java' FROM jobs j JOIN companies c ON j.company_id = c.id WHERE c.name = 'Quantum Robotics Labs' AND j.title = 'Firmware & Systems Trainee'
 UNION ALL
 SELECT j.id, 'Problem Solving' FROM jobs j JOIN companies c ON j.company_id = c.id WHERE c.name = 'Quantum Robotics Labs' AND j.title = 'Firmware & Systems Trainee';
+
+-- 5. Sample Company Events & Learning Workshops (Idempotent, open to all students)
+INSERT INTO events (company_id, title, event_type, description, event_date, event_time, venue, mode, speaker, max_seats, status)
+SELECT c.id, 'Cloud Native & Kubernetes Bootcamp', 'BOOTCAMP', 'Hands-on session building containerized microservices and CI/CD workflows.', '2026-12-22', '10:00 AM - 03:00 PM', 'Main Auditorium, Block A', 'ON_CAMPUS', 'Ananya Rao (Principal Cloud Architect)', 120, 'OPEN'
+FROM companies c
+WHERE c.name = 'Nexis Cloud Technologies'
+  AND NOT EXISTS (
+      SELECT 1 FROM events e WHERE e.company_id = c.id AND e.title = 'Cloud Native & Kubernetes Bootcamp'
+  )
+LIMIT 1;
+
+INSERT INTO events (company_id, title, event_type, description, event_date, event_time, venue, mode, speaker, max_seats, status)
+SELECT c.id, 'FinTech System Design Workshop', 'WORKSHOP', 'Learn distributed payments architecture, caching, and database indexing.', '2026-12-26', '02:00 PM - 05:00 PM', 'Seminar Hall 2 / Zoom Hybrid', 'HYBRID', 'Rohan Kulkarni (VP Engineering)', 150, 'OPEN'
+FROM companies c
+WHERE c.name = 'Apex Financial Software'
+  AND NOT EXISTS (
+      SELECT 1 FROM events e WHERE e.company_id = c.id AND e.title = 'FinTech System Design Workshop'
+  )
+LIMIT 1;
+
+INSERT INTO events (company_id, title, event_type, description, event_date, event_time, venue, mode, speaker, max_seats, status)
+SELECT c.id, 'AI & Edge Robotics Mini Hackathon', 'HACKATHON', '24-hour beginner-friendly hackathon on Python, Edge AI, and telemetry.', '2027-01-05', '09:00 AM - 06:00 PM', 'Innovation Lab, Ground Floor', 'ON_CAMPUS', 'Dr. Siddharth Nair (AI Lead)', 80, 'OPEN'
+FROM companies c
+WHERE c.name = 'Quantum Robotics Labs'
+  AND NOT EXISTS (
+      SELECT 1 FROM events e WHERE e.company_id = c.id AND e.title = 'AI & Edge Robotics Mini Hackathon'
+  )
+LIMIT 1;
+
+INSERT IGNORE INTO event_skills (event_id, skill_name)
+SELECT e.id, 'Docker' FROM events e WHERE e.title = 'Cloud Native & Kubernetes Bootcamp'
+UNION ALL
+SELECT e.id, 'Kubernetes' FROM events e WHERE e.title = 'Cloud Native & Kubernetes Bootcamp'
+UNION ALL
+SELECT e.id, 'Linux' FROM events e WHERE e.title = 'Cloud Native & Kubernetes Bootcamp';
+
+INSERT IGNORE INTO event_skills (event_id, skill_name)
+SELECT e.id, 'System Design' FROM events e WHERE e.title = 'FinTech System Design Workshop'
+UNION ALL
+SELECT e.id, 'Spring Boot' FROM events e WHERE e.title = 'FinTech System Design Workshop'
+UNION ALL
+SELECT e.id, 'SQL' FROM events e WHERE e.title = 'FinTech System Design Workshop';
+
+INSERT IGNORE INTO event_skills (event_id, skill_name)
+SELECT e.id, 'Python' FROM events e WHERE e.title = 'AI & Edge Robotics Mini Hackathon'
+UNION ALL
+SELECT e.id, 'Machine Learning' FROM events e WHERE e.title = 'AI & Edge Robotics Mini Hackathon'
+UNION ALL
+SELECT e.id, 'Git' FROM events e WHERE e.title = 'AI & Edge Robotics Mini Hackathon';

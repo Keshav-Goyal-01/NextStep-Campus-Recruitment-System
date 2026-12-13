@@ -2,6 +2,7 @@ package com.nextstep.service;
 
 import com.nextstep.dao.ApplicationDAO;
 import com.nextstep.dao.CompanyDAO;
+import com.nextstep.dao.EventDAO;
 import com.nextstep.dao.JobDAO;
 import com.nextstep.dao.StudentDAO;
 import com.nextstep.dao.UserDAO;
@@ -513,11 +514,14 @@ public class DemoService {
         int createdCompanies = 0;
         int createdJobs = 0;
 
-        // 1. Ensure sample companies & jobs exist in database
+        // 1. Ensure sample companies, jobs & events exist in database
         try (Connection conn = DatabaseConnection.getConnection()) {
+            EventDAO eventDAO = new EventDAO();
+            eventDAO.ensureTablesExist(conn);
             List<Company> companies = companyDAO.findAllCompanies();
             List<Job> jobs = jobDAO.findAllJobs();
-            if (companies.isEmpty() || jobs.isEmpty()) {
+            boolean missingEvents = eventDAO.findAllEvents().isEmpty();
+            if (companies.isEmpty() || jobs.isEmpty() || missingEvents) {
                 File sampleFile = new File("database/sample_data.sql");
                 if (sampleFile.exists()) {
                     DatabaseConnection.executeSqlScript(conn, "database/sample_data.sql");

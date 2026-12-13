@@ -148,3 +148,60 @@ CREATE TABLE IF NOT EXISTS applications (
     INDEX idx_applications_job (job_id),
     INDEX idx_applications_status (status)
 ) ENGINE=InnoDB;
+
+-- =====================================================================
+-- TABLE 9: events
+-- Purpose: Company-hosted workshops, hackathons, seminars, and bootcamps
+-- managed by placement officers. Open to all students (no eligibility gate).
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS events (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    company_id INT NOT NULL,
+    title VARCHAR(120) NOT NULL,
+    event_type VARCHAR(50) NOT NULL DEFAULT 'WORKSHOP',
+    description TEXT NOT NULL,
+    event_date VARCHAR(30) NOT NULL,
+    event_time VARCHAR(40) NOT NULL,
+    venue VARCHAR(120) NOT NULL,
+    mode VARCHAR(30) NOT NULL DEFAULT 'ON_CAMPUS',
+    speaker VARCHAR(100) NOT NULL,
+    max_seats INT NOT NULL DEFAULT 100,
+    status ENUM('OPEN', 'COMPLETED', 'CANCELLED') NOT NULL DEFAULT 'OPEN',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE RESTRICT,
+    INDEX idx_events_company (company_id),
+    INDEX idx_events_status (status)
+) ENGINE=InnoDB;
+
+-- =====================================================================
+-- TABLE 10: event_skills
+-- Purpose: Skills taught during an event that students can learn and add
+-- directly to their profile.
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS event_skills (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    event_id INT NOT NULL,
+    skill_name VARCHAR(50) NOT NULL,
+    FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE,
+    CONSTRAINT uq_event_skill UNIQUE (event_id, skill_name),
+    INDEX idx_event_skills_skill (skill_name)
+) ENGINE=InnoDB;
+
+-- =====================================================================
+-- TABLE 11: event_registrations
+-- Purpose: Tracks student event registrations, schedule tracking,
+-- attendance status, and whether learned skills were claimed.
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS event_registrations (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    student_id INT NOT NULL,
+    event_id INT NOT NULL,
+    status ENUM('REGISTERED', 'ATTENDED', 'COMPLETED', 'CANCELLED') NOT NULL DEFAULT 'REGISTERED',
+    skills_claimed TINYINT(1) NOT NULL DEFAULT 0,
+    registered_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE,
+    FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE,
+    CONSTRAINT uq_student_event UNIQUE (student_id, event_id),
+    INDEX idx_event_reg_student (student_id),
+    INDEX idx_event_reg_event (event_id)
+) ENGINE=InnoDB;

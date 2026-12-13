@@ -2,18 +2,22 @@ package com.nextstep;
 
 import com.nextstep.dao.ApplicationDAO;
 import com.nextstep.dao.CompanyDAO;
+import com.nextstep.dao.EventDAO;
 import com.nextstep.dao.JobDAO;
 import com.nextstep.dao.StudentDAO;
 import com.nextstep.dao.UserDAO;
 import com.nextstep.model.Application;
 import com.nextstep.model.ApplicationStatus;
 import com.nextstep.model.Company;
+import com.nextstep.model.CompanyEvent;
+import com.nextstep.model.EventRegistration;
 import com.nextstep.model.Job;
 import com.nextstep.model.Role;
 import com.nextstep.model.Student;
 import com.nextstep.model.User;
 import com.nextstep.service.AuthService;
 import com.nextstep.service.DemoService;
+import com.nextstep.service.EventService;
 import com.nextstep.service.RecruitmentService;
 import com.nextstep.service.RecruitmentService.EligibilityResult;
 import com.nextstep.util.PresentationConfig;
@@ -47,6 +51,8 @@ public class Main {
     private final CompanyDAO companyDAO;
     private final UserDAO userDAO;
     private final DemoService demoService;
+    private final EventDAO eventDAO;
+    private final EventService eventService;
 
     public static String formatFormFieldRow(String label, String value, boolean isPassword) {
         return formatFormFieldRow(label, value, isPassword, false);
@@ -99,6 +105,12 @@ public class Main {
         this.companyDAO = companyDAO;
         this.userDAO = userDAO;
         this.demoService = new DemoService(authService, userDAO, studentDAO, companyDAO, jobDAO);
+        this.eventDAO = new EventDAO();
+        this.eventService = new EventService(this.eventDAO, companyDAO, studentDAO);
+    }
+
+    public EventService getEventService() {
+        return eventService;
     }
 
     public DemoService getDemoService() {
@@ -2547,6 +2559,8 @@ public class Main {
         System.out.println(ConsoleTheme.text("    [2] Check Job Eligibility & Skill Match (Instant Evaluation)"));
         System.out.println(ConsoleTheme.text("    [3] Apply for an Eligible Job Opening"));
         System.out.println(ConsoleTheme.text("    [4] View My Applications & Status"));
+        System.out.println(ConsoleTheme.text("    [5] My Profile (Account & Academic Details)"));
+        System.out.println(ConsoleTheme.text("    [6] Company Events & Skill Workshops (Open to All)"));
         System.out.println();
         System.out.println(ConsoleTheme.text("    [0] Sign Out / Lock Session"));
         System.out.println();
@@ -2578,11 +2592,13 @@ public class Main {
             }
             System.out.println(ConsoleTheme.border("================================================================"));
 
-            switch (choice) {
+            switch (choice.toUpperCase(Locale.ROOT)) {
                 case "1" -> viewAvailableJobsFlow(scanner, student);
                 case "2" -> showEligibilityAndSkillAnalysis(scanner, student);
                 case "3" -> showApplicationConfirmation(scanner, student);
                 case "4" -> viewStudentApplications(student);
+                case "5", "P", "PROFILE" -> showStudentProfilePage(scanner, student, user);
+                case "6", "E", "EVENTS" -> studentEventsWorkflow(scanner, student);
                 case "0" -> {
                     System.out.println("\nSigning out from Student Portal...");
                     inPortal = false;
@@ -2590,6 +2606,297 @@ public class Main {
                 default -> System.out.println("[WARN] Invalid option. Please try again.");
             }
         }
+    }
+
+    /**
+     * Displays a consolidated single-page Profile View for the logged-in student
+     * and allows updating editable account/academic details directly in place.
+     */
+    public void showStudentProfilePage(Scanner scanner, Student student, User user) {
+        if (student == null) {
+            System.out.println("[ERROR] Student profile is unavailable.");
+            return;
+        }
+
+        DateTimeFormatter dtFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+
+        while (true) {
+            Student currentStudent = refreshStudentRecord(student);
+            User currentUser = refreshUserRecord(user, currentStudent.getUserId());
+
+            clearConsole();
+            System.out.println(ConsoleTheme.border("================================================================"));
+            System.out.println(ConsoleTheme.header("                    NEXTSTEP | STUDENT PORTAL"));
+            System.out.println(ConsoleTheme.header("                    MY PROFILE — USER DETAILS"));
+            System.out.println(ConsoleTheme.border("================================================================"));
+
+            String username = (currentUser != null && currentUser.getUsername() != null) ? currentUser.getUsername() : "N/A";
+            String email = (currentUser != null && currentUser.getEmail() != null) ? currentUser.getEmail() : "N/A";
+            String roleName = (currentUser != null && currentUser.getRole() != null) ? currentUser.getRole().name() : Role.STUDENT.name();
+            String joinedOn = (currentUser != null && currentUser.getCreatedAt() != null) ? currentUser.getCreatedAt().format(dtFormat) : "N/A";
+
+            System.out.println(ConsoleTheme.cyan("  ACCOUNT INFORMATION"));
+            System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+            printProfileField("Username", username);
+            printProfileField("Email Address", email);
+            printProfileField("Account Role", roleName);
+            printProfileField("Member Since", joinedOn);
+            System.out.println();
+
+            String usn = safeValue(currentStudent.getStudentId());
+            String fullName = safeValue(currentStudent.getFullName());
+            String phone = safeValue(currentStudent.getPhone());
+            String branch = safeValue(currentStudent.getBranch());
+            String cgpaStr = String.format(Locale.US, "%.2f / 10.00", currentStudent.getCgpa());
+            String backlogsStr = String.valueOf(currentStudent.getActiveBacklogs());
+            String gradYearStr = String.valueOf(currentStudent.getGraduationYear());
+            List<String> skills = currentStudent.getSkills();
+            String skillsStr = (skills != null && !skills.isEmpty()) ? String.join(", ", skills) : "None added";
+
+            System.out.println(ConsoleTheme.cyan("  PERSONAL & ACADEMIC DETAILS"));
+            System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+            printProfileField("Full Name", fullName);
+            printProfileField("Student ID (USN)", usn);
+            printProfileField("Phone Number", phone);
+            printProfileField("Degree Branch", branch);
+            printProfileField("Academic CGPA", cgpaStr);
+            printProfileField("Active Backlogs", backlogsStr);
+            printProfileField("Graduation Year", gradYearStr);
+            printProfileField("Technical Skills", skillsStr);
+            System.out.println();
+
+            int totalApps = 0;
+            long appliedCount = 0;
+            long shortlistedCount = 0;
+            long selectedCount = 0;
+            long rejectedCount = 0;
+            try {
+                if (recruitmentService != null && currentStudent.getId() > 0) {
+                    List<Application> apps = recruitmentService.getStudentApplications(currentStudent.getId());
+                    totalApps = apps.size();
+                    appliedCount = apps.stream().filter(a -> a.getStatus() == ApplicationStatus.APPLIED).count();
+                    shortlistedCount = apps.stream().filter(a -> a.getStatus() == ApplicationStatus.SHORTLISTED).count();
+                    selectedCount = apps.stream().filter(a -> a.getStatus() == ApplicationStatus.SELECTED).count();
+                    rejectedCount = apps.stream().filter(a -> a.getStatus() == ApplicationStatus.REJECTED).count();
+                }
+            } catch (Exception ignored) {}
+
+            System.out.println(ConsoleTheme.cyan("  PLACEMENT ACTIVITY SUMMARY"));
+            System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+            System.out.printf("  Total Apps: %-3d | Applied: %-3d | Shortlisted: %-3d%n",
+                    totalApps, appliedCount, shortlistedCount);
+            System.out.printf("  Selected  : %-3d | Rejected: %-3d%n",
+                    selectedCount, rejectedCount);
+
+            System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+            System.out.println(ConsoleTheme.text("    [1] Update Profile Details"));
+            System.out.println(ConsoleTheme.text("    [0] Back to Student Dashboard"));
+            System.out.println(ConsoleTheme.border("================================================================"));
+
+            System.out.print(ConsoleTheme.prompt("Enter your choice: "));
+            if (!scanner.hasNextLine()) {
+                return;
+            }
+            String choice = scanner.nextLine().trim();
+            if (System.console() == null) {
+                System.out.println(choice);
+            }
+            if ("1".equals(choice)) {
+                editStudentProfileDetails(scanner, currentStudent, currentUser);
+            } else if ("0".equals(choice) || choice.isEmpty()) {
+                return;
+            } else {
+                System.out.println(ConsoleTheme.warn("[WARN] Invalid option. Enter 1 to Edit or 0 to Back."));
+                pauseForEnter(scanner);
+            }
+        }
+    }
+
+    private void editStudentProfileDetails(Scanner scanner, Student student, User user) {
+        System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+        System.out.println(ConsoleTheme.cyan("  UPDATE PROFILE (Press ENTER to keep current value)"));
+        System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+
+        String newFullName = promptKeepExisting(scanner, "Full Name", student.getFullName());
+        String newPhone = promptKeepExisting(scanner, "Phone (10 digits)", student.getPhone());
+        String newBranch = promptKeepExisting(scanner, "Degree Branch", student.getBranch());
+        String newCgpaStr = promptKeepExisting(scanner, "Academic CGPA", String.format(Locale.US, "%.2f", student.getCgpa()));
+        String newBacklogsStr = promptKeepExisting(scanner, "Active Backlogs", String.valueOf(student.getActiveBacklogs()));
+        String newGradYearStr = promptKeepExisting(scanner, "Graduation Year", String.valueOf(student.getGraduationYear()));
+        String currentSkills = (student.getSkills() != null) ? String.join(", ", student.getSkills()) : "";
+        String newSkillsStr = promptKeepExisting(scanner, "Skills (comma-sep)", currentSkills);
+        String newEmail = (user != null) ? promptKeepExisting(scanner, "Email Address", user.getEmail()) : null;
+
+        if (ValidationUtil.isNullOrBlank(newFullName)) {
+            System.out.println(ConsoleTheme.red("\n[ERROR] Full name cannot be empty."));
+            pauseForEnter(scanner);
+            return;
+        }
+        if (!"N/A".equals(newPhone) && !ValidationUtil.isValidPhone(newPhone)) {
+            System.out.println(ConsoleTheme.red("\n[ERROR] Phone number must be exactly 10 digits."));
+            pauseForEnter(scanner);
+            return;
+        }
+        if (ValidationUtil.isNullOrBlank(newBranch)) {
+            System.out.println(ConsoleTheme.red("\n[ERROR] Degree branch cannot be empty."));
+            pauseForEnter(scanner);
+            return;
+        }
+
+        double parsedCgpa;
+        int parsedBacklogs;
+        int parsedGradYear;
+        try {
+            parsedCgpa = Double.parseDouble(newCgpaStr);
+            parsedBacklogs = Integer.parseInt(newBacklogsStr);
+            parsedGradYear = Integer.parseInt(newGradYearStr);
+        } catch (NumberFormatException e) {
+            System.out.println(ConsoleTheme.red("\n[ERROR] CGPA, backlogs, and graduation year must be valid numbers."));
+            pauseForEnter(scanner);
+            return;
+        }
+        if (!ValidationUtil.isValidCgpa(parsedCgpa)) {
+            System.out.println(ConsoleTheme.red("\n[ERROR] CGPA must be between 0.00 and 10.00."));
+            pauseForEnter(scanner);
+            return;
+        }
+        if (!ValidationUtil.isValidBacklogs(parsedBacklogs)) {
+            System.out.println(ConsoleTheme.red("\n[ERROR] Active backlogs cannot be negative."));
+            pauseForEnter(scanner);
+            return;
+        }
+        if (!ValidationUtil.isValidGraduationYear(parsedGradYear)) {
+            System.out.println(ConsoleTheme.red("\n[ERROR] Graduation year must be between 2020 and 2035."));
+            pauseForEnter(scanner);
+            return;
+        }
+        if (user != null && newEmail != null && !ValidationUtil.isValidEmail(newEmail)) {
+            System.out.println(ConsoleTheme.red("\n[ERROR] Invalid email address format."));
+            pauseForEnter(scanner);
+            return;
+        }
+
+        List<String> parsedSkills = ValidationUtil.parseCommaSeparatedList(newSkillsStr);
+
+        student.setFullName(newFullName);
+        student.setPhone(newPhone);
+        student.setBranch(newBranch);
+        student.setCgpa(parsedCgpa);
+        student.setActiveBacklogs(parsedBacklogs);
+        student.setGraduationYear(parsedGradYear);
+        student.setSkills(parsedSkills);
+
+        try {
+            if (studentDAO != null && student.getId() > 0) {
+                studentDAO.updateStudent(student);
+                studentDAO.updateStudentSkills(student.getId(), parsedSkills);
+            }
+            if (user != null && newEmail != null && !newEmail.equalsIgnoreCase(user.getEmail())) {
+                if (userDAO != null && userDAO.existsByEmail(newEmail)) {
+                    System.out.println(ConsoleTheme.warn("\n[WARN] Email '" + newEmail + "' is already used by another account; email kept unchanged."));
+                } else {
+                    user.setEmail(newEmail);
+                    if (userDAO != null && user.getId() > 0) {
+                        userDAO.updateUser(user);
+                    }
+                }
+            }
+            System.out.println(ConsoleTheme.success("\n[SUCCESS] Profile details updated successfully!"));
+        } catch (SQLException e) {
+            System.out.println(ConsoleTheme.red("\n[ERROR] Failed to save profile changes: " + e.getMessage()));
+        }
+        pauseForEnter(scanner);
+    }
+
+    private Student refreshStudentRecord(Student student) {
+        try {
+            if (studentDAO != null && student.getId() > 0) {
+                Student latest = studentDAO.findById(student.getId());
+                if (latest != null) {
+                    student.setFullName(latest.getFullName());
+                    student.setPhone(latest.getPhone());
+                    student.setBranch(latest.getBranch());
+                    student.setCgpa(latest.getCgpa());
+                    student.setActiveBacklogs(latest.getActiveBacklogs());
+                    student.setGraduationYear(latest.getGraduationYear());
+                    student.setSkills(latest.getSkills());
+                    return student;
+                }
+            }
+        } catch (SQLException ignored) {}
+        return student;
+    }
+
+    private User refreshUserRecord(User user, int fallbackUserId) {
+        int lookupId = (user != null && user.getId() > 0) ? user.getId() : fallbackUserId;
+        try {
+            if (userDAO != null && lookupId > 0) {
+                User latest = userDAO.findById(lookupId);
+                if (latest != null) {
+                    if (user != null) {
+                        user.setEmail(latest.getEmail());
+                        user.setCreatedAt(latest.getCreatedAt());
+                        user.setUsername(latest.getUsername());
+                        user.setRole(latest.getRole());
+                        return user;
+                    }
+                    return latest;
+                }
+            }
+        } catch (SQLException ignored) {}
+        return user;
+    }
+
+    private void printProfileField(String label, String value) {
+        String text = (value == null || value.trim().isEmpty()) ? "N/A" : value.trim();
+        if (text.length() <= 33) {
+            System.out.println(formatFormFieldRow(label, text, false));
+            return;
+        }
+        List<String> lines = wrapText(text, 33);
+        System.out.println(formatFormFieldRow(label, lines.get(0), false));
+        for (int i = 1; i < lines.size(); i++) {
+            String spacer = String.format("%-24s", "");
+            String box = String.format("[ %-33s ]", lines.get(i));
+            System.out.println("  " + spacer + ConsoleTheme.cyan(box));
+        }
+    }
+
+    private List<String> wrapText(String text, int maxLen) {
+        List<String> result = new ArrayList<>();
+        String remaining = text.trim();
+        while (remaining.length() > maxLen) {
+            int splitAt = remaining.lastIndexOf(' ', maxLen);
+            if (splitAt <= 0) {
+                splitAt = maxLen;
+            }
+            result.add(remaining.substring(0, splitAt).trim());
+            remaining = remaining.substring(splitAt).trim();
+        }
+        if (!remaining.isEmpty()) {
+            result.add(remaining);
+        }
+        return result;
+    }
+
+    private String promptKeepExisting(Scanner scanner, String label, String currentValue) {
+        String safeCurrent = (currentValue != null && !currentValue.isEmpty()) ? currentValue : "N/A";
+        for (String line : wrapText("Current: " + safeCurrent, 60)) {
+            System.out.println(ConsoleTheme.dim("  [" + line + "]"));
+        }
+        System.out.print(ConsoleTheme.prompt(String.format("  %-18s : ", label)));
+        if (!scanner.hasNextLine()) {
+            return (currentValue != null) ? currentValue : "";
+        }
+        String input = scanner.nextLine().trim();
+        if (System.console() == null) {
+            System.out.println(input);
+        }
+        return input.isEmpty() ? ((currentValue != null) ? currentValue : "") : input;
+    }
+
+    private String safeValue(String value) {
+        return (value != null && !value.trim().isEmpty()) ? value.trim() : "N/A";
     }
 
     /**
@@ -2859,6 +3166,8 @@ public class Main {
         System.out.println(ConsoleTheme.text("    [2] Manage Student Applications (Shortlist / Reject)"));
         System.out.println(ConsoleTheme.text("    [3] Export Placement Audit Ledger (CSV File)"));
         System.out.println(ConsoleTheme.text("    [4] Presentation Visibility & Demo Controls"));
+        System.out.println(ConsoleTheme.text("    [5] My Profile (Account & Officer Details)"));
+        System.out.println(ConsoleTheme.text("    [6] Manage Company Events & Workshops"));
         System.out.println();
         System.out.println(ConsoleTheme.text("    [0] Sign Out"));
         System.out.println();
@@ -2885,11 +3194,13 @@ public class Main {
             }
             System.out.println(ConsoleTheme.border("================================================================"));
 
-            switch (choice) {
+            switch (choice.toUpperCase(Locale.ROOT)) {
                 case "1" -> showCreateJobDrive(scanner, officer);
                 case "2" -> showApplicationRecords(scanner, officer);
                 case "3" -> exportApplicationsToCsvFlow(officer);
                 case "4" -> showPresentationControls(scanner);
+                case "5", "P", "PROFILE" -> showOfficerProfilePage(scanner, officer);
+                case "6", "E", "EVENTS" -> manageCompanyEventsWorkflow(scanner, officer);
                 case "0" -> {
                     System.out.println("\nSigning out from Placement Officer Portal...");
                     inPortal = false;
@@ -2897,6 +3208,122 @@ public class Main {
                 default -> System.out.println("[WARN] Invalid option. Please try again.");
             }
         }
+    }
+
+    /**
+     * Displays a consolidated single-page Profile View for the logged-in Placement Officer
+     * and allows updating their official email directly without leaving the portal.
+     */
+    public void showOfficerProfilePage(Scanner scanner, User officer) {
+        if (officer == null) {
+            System.out.println("[ERROR] Officer profile is unavailable.");
+            return;
+        }
+
+        DateTimeFormatter dtFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+
+        while (true) {
+            User currentOfficer = refreshUserRecord(officer, officer.getId());
+
+            clearConsole();
+            System.out.println(ConsoleTheme.border("================================================================"));
+            System.out.println(ConsoleTheme.header("              NEXTSTEP | PLACEMENT OFFICER PORTAL"));
+            System.out.println(ConsoleTheme.header("                    MY PROFILE — OFFICER DETAILS"));
+            System.out.println(ConsoleTheme.border("================================================================"));
+
+            String officerId = (currentOfficer.getId() > 0)
+                    ? ("OFF-2026-" + String.format("%03d", currentOfficer.getId() % 1000))
+                    : "OFF-2026-001";
+            String username = safeValue(currentOfficer.getUsername());
+            String email = safeValue(currentOfficer.getEmail());
+            String roleName = (currentOfficer.getRole() != null) ? currentOfficer.getRole().name() : Role.PLACEMENT_OFFICER.name();
+            String joinedOn = (currentOfficer.getCreatedAt() != null) ? currentOfficer.getCreatedAt().format(dtFormat) : "N/A";
+
+            System.out.println(ConsoleTheme.cyan("  OFFICER ACCOUNT INFORMATION"));
+            System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+            printProfileField("Officer ID", officerId);
+            printProfileField("Username", username);
+            printProfileField("Official Email", email);
+            printProfileField("Account Role", roleName);
+            printProfileField("Member Since", joinedOn);
+            System.out.println();
+
+            int companiesCount = 0;
+            long openDrives = 0;
+            int totalApps = 0;
+            long shortlistedCount = 0;
+            long selectedCount = 0;
+            try {
+                if (companyDAO != null) {
+                    companiesCount = companyDAO.findAllCompanies().size();
+                }
+                if (recruitmentService != null) {
+                    openDrives = recruitmentService.countOpenJobs();
+                    List<Application> apps = recruitmentService.getAllApplications(currentOfficer);
+                    totalApps = apps.size();
+                    shortlistedCount = apps.stream().filter(a -> a.getStatus() == ApplicationStatus.SHORTLISTED).count();
+                    selectedCount = apps.stream().filter(a -> a.getStatus() == ApplicationStatus.SELECTED).count();
+                }
+            } catch (Exception ignored) {}
+
+            System.out.println(ConsoleTheme.cyan("  CAMPUS RECRUITMENT OVERVIEW"));
+            System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+            System.out.printf("  Partner Companies : %-3d | Open Drives : %-3d%n", companiesCount, openDrives);
+            System.out.printf("  Total Applicants  : %-3d | Shortlisted : %-3d | Selected: %-3d%n",
+                    totalApps, shortlistedCount, selectedCount);
+
+            System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+            System.out.println(ConsoleTheme.text("    [1] Update Official Email"));
+            System.out.println(ConsoleTheme.text("    [0] Back to Officer Dashboard"));
+            System.out.println(ConsoleTheme.border("================================================================"));
+
+            System.out.print(ConsoleTheme.prompt("Enter your choice: "));
+            if (!scanner.hasNextLine()) {
+                return;
+            }
+            String choice = scanner.nextLine().trim();
+            if (System.console() == null) {
+                System.out.println(choice);
+            }
+            if ("1".equals(choice)) {
+                editOfficerEmail(scanner, currentOfficer);
+            } else if ("0".equals(choice) || choice.isEmpty()) {
+                return;
+            } else {
+                System.out.println(ConsoleTheme.warn("[WARN] Invalid option. Enter 1 to Update Email or 0 to Back."));
+                pauseForEnter(scanner);
+            }
+        }
+    }
+
+    private void editOfficerEmail(Scanner scanner, User officer) {
+        System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+        String newEmail = promptKeepExisting(scanner, "Official Email", officer.getEmail());
+        if (newEmail.equalsIgnoreCase(officer.getEmail())) {
+            System.out.println(ConsoleTheme.dim("\nNo changes made."));
+            pauseForEnter(scanner);
+            return;
+        }
+        if (!ValidationUtil.isValidEmail(newEmail)) {
+            System.out.println(ConsoleTheme.red("\n[ERROR] Invalid email address format."));
+            pauseForEnter(scanner);
+            return;
+        }
+        try {
+            if (userDAO != null && userDAO.existsByEmail(newEmail)) {
+                System.out.println(ConsoleTheme.red("\n[ERROR] Email '" + newEmail + "' is already registered."));
+                pauseForEnter(scanner);
+                return;
+            }
+            officer.setEmail(newEmail);
+            if (userDAO != null && officer.getId() > 0) {
+                userDAO.updateUser(officer);
+            }
+            System.out.println(ConsoleTheme.success("\n[SUCCESS] Official email updated successfully!"));
+        } catch (SQLException e) {
+            System.out.println(ConsoleTheme.red("\n[ERROR] Failed to update email: " + e.getMessage()));
+        }
+        pauseForEnter(scanner);
     }
 
     private void showPresentationControls(Scanner scanner) {
@@ -4225,6 +4652,739 @@ public class Main {
 
     public void showApplicationRecords(Scanner scanner) {
         showApplicationRecords(scanner, null);
+    }
+
+    // =========================================================================
+    // COMPANY EVENTS & SKILL WORKSHOPS (STUDENT & OFFICER)
+    // =========================================================================
+
+    /**
+     * Student Portal Option 6: Browse company events, apply with NO eligibility
+     * criteria, track date/venue/schedule info, and add learned skills to profile.
+     */
+    public void studentEventsWorkflow(Scanner scanner, Student student) {
+        if (student == null) {
+            System.out.println("[ERROR] Student profile is unavailable.");
+            return;
+        }
+
+        while (true) {
+            int openCount = 0;
+            int myCount = 0;
+            try {
+                openCount = eventService.getOpenEvents().size();
+                myCount = eventService.getStudentRegistrations(student.getId()).size();
+            } catch (Exception ignored) {}
+
+            clearConsole();
+            System.out.println(ConsoleTheme.border("================================================================"));
+            System.out.println(ConsoleTheme.header("                    NEXTSTEP | STUDENT PORTAL"));
+            System.out.println(ConsoleTheme.header("               COMPANY EVENTS & SKILL WORKSHOPS"));
+            System.out.println(ConsoleTheme.border("================================================================"));
+            System.out.println(ConsoleTheme.green("  Open to ALL Students — No CGPA, Backlog, or Branch Cutoff!"));
+            System.out.printf("  Open Events: %-3d | My Registered Events: %-3d%n", openCount, myCount);
+            System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+            System.out.println(ConsoleTheme.text("    [1] Browse Open Events & Apply (No Eligibility Cutoff)"));
+            System.out.println(ConsoleTheme.text("    [2] Track My Events (Date, Venue, Time & Speaker)"));
+            System.out.println(ConsoleTheme.text("    [3] Learn & Add Event Skills to My Profile"));
+            System.out.println();
+            System.out.println(ConsoleTheme.text("    [0] Back to Student Dashboard"));
+            System.out.println(ConsoleTheme.border("================================================================"));
+
+            System.out.print(ConsoleTheme.prompt("Enter your choice: "));
+            if (!scanner.hasNextLine()) {
+                return;
+            }
+            String choice = scanner.nextLine().trim();
+            if (System.console() == null) {
+                System.out.println(choice);
+            }
+
+            switch (choice) {
+                case "1" -> browseAndApplyEventsFlow(scanner, student);
+                case "2" -> trackStudentEventsFlow(scanner, student);
+                case "3" -> claimSkillsFromEventsFlow(scanner, student);
+                case "0" -> {
+                    return;
+                }
+                default -> {
+                    System.out.println(ConsoleTheme.warn("[WARN] Invalid option. Enter 1-3 or 0 to Back."));
+                    pauseForEnter(scanner);
+                }
+            }
+        }
+    }
+
+    private void browseAndApplyEventsFlow(Scanner scanner, Student student) {
+        while (true) {
+            clearConsole();
+            System.out.println(ConsoleTheme.border("================================================================"));
+            System.out.println(ConsoleTheme.header("              OPEN COMPANY EVENTS (NO ELIGIBILITY GATE)"));
+            System.out.println(ConsoleTheme.border("================================================================"));
+
+            List<CompanyEvent> events;
+            try {
+                events = eventService.getOpenEvents();
+            } catch (SQLException e) {
+                System.out.println(ConsoleTheme.red("[ERROR] Failed to load events: " + e.getMessage()));
+                pauseForEnter(scanner);
+                return;
+            }
+
+            if (events.isEmpty()) {
+                System.out.println(ConsoleTheme.warn("  No open company events available right now."));
+                pauseForEnter(scanner);
+                return;
+            }
+
+            renderEventTable(events);
+            System.out.print(ConsoleTheme.prompt("Enter Event ID to view details & apply (0 to Back): "));
+            if (!scanner.hasNextLine()) {
+                return;
+            }
+            String input = scanner.nextLine().trim();
+            if (System.console() == null) {
+                System.out.println(input);
+            }
+            if ("0".equals(input) || input.isEmpty()) {
+                return;
+            }
+
+            int eventId;
+            try {
+                eventId = Integer.parseInt(input);
+            } catch (NumberFormatException e) {
+                System.out.println(ConsoleTheme.warn("[WARN] Please enter a numeric Event ID."));
+                pauseForEnter(scanner);
+                continue;
+            }
+
+            CompanyEvent selected;
+            try {
+                selected = eventService.getEventById(eventId);
+            } catch (SQLException e) {
+                System.out.println(ConsoleTheme.red("[ERROR] Database error: " + e.getMessage()));
+                pauseForEnter(scanner);
+                continue;
+            }
+            if (selected == null) {
+                System.out.println(ConsoleTheme.warn("[WARN] Event ID " + eventId + " not found."));
+                pauseForEnter(scanner);
+                continue;
+            }
+
+            clearConsole();
+            renderEventDetailsCard(selected);
+            boolean alreadyRegistered = false;
+            try {
+                alreadyRegistered = eventDAO.isStudentRegistered(student.getId(), selected.getId());
+            } catch (SQLException ignored) {}
+
+            System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+            if (alreadyRegistered) {
+                System.out.println(ConsoleTheme.green("  [STATUS] You are already registered for this event!"));
+                System.out.println(ConsoleTheme.text("    [0] Back to Events List"));
+            } else if ("OPEN".equalsIgnoreCase(selected.getStatus())) {
+                System.out.println(ConsoleTheme.green("  [ELIGIBILITY] Open to ALL students (No Cutoff Required)"));
+                System.out.println(ConsoleTheme.text("    [1] Apply / Register for This Event"));
+                System.out.println(ConsoleTheme.text("    [0] Back to Events List"));
+            } else {
+                System.out.println(ConsoleTheme.warn("  [STATUS] Event is " + selected.getStatus() + " (Closed)."));
+                System.out.println(ConsoleTheme.text("    [0] Back to Events List"));
+            }
+            System.out.println(ConsoleTheme.border("================================================================"));
+
+            System.out.print(ConsoleTheme.prompt("Enter your choice: "));
+            if (!scanner.hasNextLine()) {
+                return;
+            }
+            String action = scanner.nextLine().trim();
+            if (System.console() == null) {
+                System.out.println(action);
+            }
+
+            if ("1".equals(action) && !alreadyRegistered && "OPEN".equalsIgnoreCase(selected.getStatus())) {
+                try {
+                    EventRegistration reg = eventService.applyForEvent(student, selected.getId());
+                    System.out.println(ConsoleTheme.success("\n[SUCCESS] Registered for '" + selected.getTitle() + "'!"));
+                    System.out.println("  Registration ID : EVT-" + reg.getId());
+                    System.out.println("  Date & Time     : " + safeValue(selected.getEventDate()) + " | " + safeValue(selected.getEventTime()));
+                    System.out.println("  Venue & Mode    : " + safeValue(selected.getVenue()) + " (" + safeValue(selected.getMode()) + ")");
+                    System.out.println("  Skills to Learn : " + (selected.getSkillsTaught().isEmpty() ? "General Learning" : String.join(", ", selected.getSkillsTaught())));
+                } catch (Exception e) {
+                    System.out.println(ConsoleTheme.red("\n[ERROR] Could not register: " + e.getMessage()));
+                }
+                pauseForEnter(scanner);
+            }
+        }
+    }
+
+    private void trackStudentEventsFlow(Scanner scanner, Student student) {
+        clearConsole();
+        System.out.println(ConsoleTheme.border("================================================================"));
+        System.out.println(ConsoleTheme.header("         MY REGISTERED EVENTS — SCHEDULE & VENUE TRACKER"));
+        System.out.println(ConsoleTheme.border("================================================================"));
+
+        List<EventRegistration> regs;
+        try {
+            regs = eventService.getStudentRegistrations(student.getId());
+        } catch (SQLException e) {
+            System.out.println(ConsoleTheme.red("[ERROR] Failed to load event registrations: " + e.getMessage()));
+            pauseForEnter(scanner);
+            return;
+        }
+
+        if (regs.isEmpty()) {
+            System.out.println(ConsoleTheme.warn("  You have not registered for any company events yet."));
+            System.out.println(ConsoleTheme.dim("  Use Option [1] to browse open events and apply!"));
+            pauseForEnter(scanner);
+            return;
+        }
+
+        for (EventRegistration r : regs) {
+            String title = safeValue(r.getEventTitle());
+            if (title.length() > 36) title = title.substring(0, 33) + "...";
+            System.out.println(ConsoleTheme.cyan("  [Reg #" + r.getId() + "] " + title + " (" + safeValue(r.getEventType()) + ")"));
+            printProfileField("Company", safeValue(r.getCompanyName()));
+            printProfileField("Event Date", safeValue(r.getEventDate()));
+            printProfileField("Event Time", safeValue(r.getEventTime()));
+            printProfileField("Venue / Mode", safeValue(r.getVenue()) + " (" + safeValue(r.getMode()) + ")");
+            printProfileField("Speaker", safeValue(r.getSpeaker()));
+            printProfileField("My Status", safeValue(r.getStatus()) + " | Event: " + safeValue(r.getEventStatus()));
+            String skills = r.getSkillsTaught().isEmpty() ? "N/A" : String.join(", ", r.getSkillsTaught());
+            String claimBadge = r.isSkillsClaimed() ? " [Added]" : " [Pending]";
+            printProfileField("Skills Taught", skills + claimBadge);
+            System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+        }
+        pauseForEnter(scanner);
+    }
+
+    private void claimSkillsFromEventsFlow(Scanner scanner, Student student) {
+        clearConsole();
+        System.out.println(ConsoleTheme.border("================================================================"));
+        System.out.println(ConsoleTheme.header("           LEARN & ADD EVENT SKILLS TO YOUR PROFILE"));
+        System.out.println(ConsoleTheme.border("================================================================"));
+
+        List<EventRegistration> regs;
+        try {
+            regs = eventService.getStudentRegistrations(student.getId());
+        } catch (SQLException e) {
+            System.out.println(ConsoleTheme.red("[ERROR] Failed to load registrations: " + e.getMessage()));
+            pauseForEnter(scanner);
+            return;
+        }
+
+        List<EventRegistration> activeRegs = new ArrayList<>();
+        for (EventRegistration r : regs) {
+            if (!"CANCELLED".equalsIgnoreCase(r.getStatus())) {
+                activeRegs.add(r);
+            }
+        }
+
+        if (activeRegs.isEmpty()) {
+            System.out.println(ConsoleTheme.warn("  Register for an event first using Option [1]."));
+            pauseForEnter(scanner);
+            return;
+        }
+
+        for (EventRegistration r : activeRegs) {
+            String badge = r.isSkillsClaimed() ? ConsoleTheme.green("[ADDED]") : ConsoleTheme.warn("[READY]");
+            String title = safeValue(r.getEventTitle());
+            if (title.length() > 36) title = title.substring(0, 33) + "...";
+            System.out.println("  [" + r.getId() + "] " + title + " " + badge);
+            String skillsStr = r.getSkillsTaught().isEmpty() ? "None listed" : String.join(", ", r.getSkillsTaught());
+            for (String line : wrapText("Skills: " + skillsStr, 58)) {
+                System.out.println(ConsoleTheme.dim("      " + line));
+            }
+        }
+        System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+
+        System.out.print(ConsoleTheme.prompt("Enter Reg ID to add skills (0 to Back): "));
+        if (!scanner.hasNextLine()) {
+            return;
+        }
+        String input = scanner.nextLine().trim();
+        if (System.console() == null) {
+            System.out.println(input);
+        }
+        if ("0".equals(input) || input.isEmpty()) {
+            return;
+        }
+
+        int regId;
+        try {
+            regId = Integer.parseInt(input);
+        } catch (NumberFormatException e) {
+            System.out.println(ConsoleTheme.warn("[WARN] Invalid Registration ID."));
+            pauseForEnter(scanner);
+            return;
+        }
+
+        System.out.print(ConsoleTheme.prompt("Extra learned skills (comma-sep, ENTER to skip): "));
+        String extraInput = "";
+        if (scanner.hasNextLine()) {
+            extraInput = scanner.nextLine().trim();
+            if (System.console() == null) {
+                System.out.println(extraInput);
+            }
+        }
+        List<String> extraSkills = ValidationUtil.parseCommaSeparatedList(extraInput);
+
+        try {
+            EventService.SkillClaimResult result = eventService.learnAndAddSkillsFromEvent(student, regId, extraSkills);
+            if (result.getNewlyAddedSkills().isEmpty()) {
+                System.out.println(ConsoleTheme.cyan("\n[INFO] All skills from this event are already in your profile."));
+            } else {
+                System.out.println(ConsoleTheme.success("\n[SUCCESS] Added new skills to your profile: "
+                        + String.join(", ", result.getNewlyAddedSkills())));
+            }
+            if (!result.getAlreadyKnownSkills().isEmpty()) {
+                System.out.println(ConsoleTheme.dim("  Already in profile: " + String.join(", ", result.getAlreadyKnownSkills())));
+            }
+            System.out.println(ConsoleTheme.dim("  Check Option [5] My Profile to view your updated skills."));
+        } catch (Exception e) {
+            System.out.println(ConsoleTheme.red("\n[ERROR] Could not add skills: " + e.getMessage()));
+        }
+        pauseForEnter(scanner);
+    }
+
+    /**
+     * Placement Officer Portal Option 6: Post & manage company events,
+     * update schedule/venue/status, and track student participation.
+     */
+    public void manageCompanyEventsWorkflow(Scanner scanner, User officer) {
+        if (officer == null || officer.getRole() != Role.PLACEMENT_OFFICER) {
+            System.out.println("[SECURITY ERROR] Placement Officer authorization required.");
+            return;
+        }
+
+        while (true) {
+            int totalEvents = 0;
+            int openEvents = 0;
+            int totalRegs = 0;
+            try {
+                List<CompanyEvent> all = eventService.getAllEvents();
+                totalEvents = all.size();
+                for (CompanyEvent e : all) {
+                    if ("OPEN".equalsIgnoreCase(e.getStatus())) {
+                        openEvents++;
+                    }
+                    totalRegs += e.getRegisteredCount();
+                }
+            } catch (Exception ignored) {}
+
+            clearConsole();
+            System.out.println(ConsoleTheme.border("================================================================"));
+            System.out.println(ConsoleTheme.header("              NEXTSTEP | PLACEMENT OFFICER PORTAL"));
+            System.out.println(ConsoleTheme.header("               MANAGE COMPANY EVENTS & WORKSHOPS"));
+            System.out.println(ConsoleTheme.border("================================================================"));
+            System.out.printf("  Events: %-3d Total | Open: %-3d | Student Registrations: %-3d%n",
+                    totalEvents, openEvents, totalRegs);
+            System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+            System.out.println(ConsoleTheme.text("    [1] Post New Company Event"));
+            System.out.println(ConsoleTheme.text("    [2] View All Events & Track Registered Students"));
+            System.out.println(ConsoleTheme.text("    [3] Edit Event Details / Update Status"));
+            System.out.println(ConsoleTheme.text("    [4] Manage Event Participants (Attendance / Complete)"));
+            System.out.println(ConsoleTheme.text("    [5] Register New Partner Company"));
+            System.out.println();
+            System.out.println(ConsoleTheme.text("    [0] Back to Officer Dashboard"));
+            System.out.println(ConsoleTheme.border("================================================================"));
+
+            System.out.print(ConsoleTheme.prompt("Enter your choice: "));
+            if (!scanner.hasNextLine()) {
+                return;
+            }
+            String choice = scanner.nextLine().trim();
+            if (System.console() == null) {
+                System.out.println(choice);
+            }
+
+            switch (choice) {
+                case "1" -> showCreateEventFlow(scanner, officer);
+                case "2" -> viewAllEventsAndParticipantsFlow(scanner, officer);
+                case "3" -> editEventDetailsFlow(scanner, officer);
+                case "4" -> manageEventParticipantsFlow(scanner, officer);
+                case "5" -> registerNewCompanyFlow(scanner);
+                case "0" -> {
+                    return;
+                }
+                default -> {
+                    System.out.println(ConsoleTheme.warn("[WARN] Invalid option. Enter 1-5 or 0 to Back."));
+                    pauseForEnter(scanner);
+                }
+            }
+        }
+    }
+
+    private void showCreateEventFlow(Scanner scanner, User officer) {
+        clearConsole();
+        System.out.println(ConsoleTheme.border("================================================================"));
+        System.out.println(ConsoleTheme.header("              NEXTSTEP | PLACEMENT OFFICER PORTAL"));
+        System.out.println(ConsoleTheme.header("                     POST NEW COMPANY EVENT"));
+        System.out.println(ConsoleTheme.border("================================================================"));
+
+        List<Company> companies;
+        try {
+            companies = companyDAO.findAllCompanies();
+        } catch (SQLException e) {
+            System.out.println(ConsoleTheme.red("[ERROR] Failed to load companies: " + e.getMessage()));
+            pauseForEnter(scanner);
+            return;
+        }
+
+        if (companies.isEmpty()) {
+            System.out.println(ConsoleTheme.warn("  No partner companies found. Register a company first."));
+            pauseForEnter(scanner);
+            return;
+        }
+
+        System.out.println(ConsoleTheme.header("  Partner Companies:"));
+        for (Company c : companies) {
+            System.out.printf("    [%d] %s (%s)%n", c.getId(), c.getName(), safeValue(c.getLocation()));
+        }
+        System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+        System.out.println(ConsoleTheme.cyan("  [ A ] Demo Event Autofill   |   [ ENTER ] Manual Entry"));
+        System.out.print(ConsoleTheme.prompt("  Choose mode (or 0 to Cancel): "));
+        if (!scanner.hasNextLine()) {
+            return;
+        }
+        String modeChoice = scanner.nextLine().trim();
+        if (System.console() == null) {
+            System.out.println(modeChoice);
+        }
+        if ("0".equals(modeChoice)) {
+            return;
+        }
+
+        String[] prompts = {
+                "Company ID            : ",
+                "Event Title           : ",
+                "Event Type            : ",
+                "Description           : ",
+                "Event Date (YYYY-MM-DD): ",
+                "Event Time            : ",
+                "Venue                 : ",
+                "Mode (ON_CAMPUS/ONLINE): ",
+                "Speaker / Host        : ",
+                "Max Seats             : ",
+                "Skills Taught (comma) : "
+        };
+        boolean[] isPass = new boolean[prompts.length];
+        String[] values = new String[prompts.length];
+
+        if ("A".equalsIgnoreCase(modeChoice) || "AUTO".equalsIgnoreCase(modeChoice)) {
+            values = new String[] {
+                    String.valueOf(companies.get(0).getId()),
+                    "Modern DevOps & Cloud Workshop",
+                    "WORKSHOP",
+                    "Interactive lab on containers, CI/CD, and cloud deployments.",
+                    "2026-12-28",
+                    "10:00 AM - 02:00 PM",
+                    "Seminar Hall 1, CS Block",
+                    "ON_CAMPUS",
+                    "Engineering Lead — " + companies.get(0).getName(),
+                    "100",
+                    "Docker, Kubernetes, CI/CD, Linux"
+            };
+            for (int i = 0; i < prompts.length; i++) {
+                System.out.println(formatFormFieldRow(prompts[i], values[i], false));
+            }
+            System.out.print(ConsoleTheme.prompt("\nPress ENTER to publish event (or 0 to Cancel): "));
+            if (!scanner.hasNextLine()) {
+                return;
+            }
+            String confirm = scanner.nextLine().trim();
+            if ("0".equals(confirm)) {
+                return;
+            }
+        } else {
+            boolean completed = fillMultiFieldForm(scanner, prompts, isPass, new int[] { 3, 7 }, values);
+            if (!completed) {
+                return;
+            }
+        }
+
+        try {
+            int companyId = Integer.parseInt(values[0].trim());
+            int maxSeats = Integer.parseInt(values[9].trim());
+            CompanyEvent event = new CompanyEvent(
+                    companyId,
+                    values[1],
+                    values[2].isEmpty() ? "WORKSHOP" : values[2],
+                    values[3],
+                    values[4],
+                    values[5],
+                    values[6],
+                    values[7].isEmpty() ? "ON_CAMPUS" : values[7],
+                    values[8],
+                    maxSeats
+            );
+            List<String> skills = ValidationUtil.parseCommaSeparatedList(values[10]);
+            CompanyEvent created = eventService.postEvent(officer, event, skills);
+            System.out.println(ConsoleTheme.success("\n[SUCCESS] Event #" + created.getId() + " '" + created.getTitle() + "' posted!"));
+            System.out.println(ConsoleTheme.dim("  All students can now view & apply without eligibility restrictions."));
+        } catch (Exception e) {
+            System.out.println(ConsoleTheme.red("\n[ERROR] Could not post event: " + e.getMessage()));
+        }
+        pauseForEnter(scanner);
+    }
+
+    private void viewAllEventsAndParticipantsFlow(Scanner scanner, User officer) {
+        while (true) {
+            clearConsole();
+            System.out.println(ConsoleTheme.border("================================================================"));
+            System.out.println(ConsoleTheme.header("           ALL COMPANY EVENTS & REGISTRATION TRACKER"));
+            System.out.println(ConsoleTheme.border("================================================================"));
+
+            List<CompanyEvent> events;
+            try {
+                events = eventService.getAllEvents();
+            } catch (SQLException e) {
+                System.out.println(ConsoleTheme.red("[ERROR] Failed to load events: " + e.getMessage()));
+                pauseForEnter(scanner);
+                return;
+            }
+
+            if (events.isEmpty()) {
+                System.out.println(ConsoleTheme.warn("  No company events posted yet."));
+                pauseForEnter(scanner);
+                return;
+            }
+
+            renderEventTable(events);
+            System.out.print(ConsoleTheme.prompt("Enter Event ID to inspect participants (0 to Back): "));
+            if (!scanner.hasNextLine()) {
+                return;
+            }
+            String input = scanner.nextLine().trim();
+            if (System.console() == null) {
+                System.out.println(input);
+            }
+            if ("0".equals(input) || input.isEmpty()) {
+                return;
+            }
+
+            try {
+                int eventId = Integer.parseInt(input);
+                CompanyEvent selected = eventService.getEventById(eventId);
+                if (selected == null) {
+                    System.out.println(ConsoleTheme.warn("[WARN] Event ID " + eventId + " not found."));
+                    pauseForEnter(scanner);
+                    continue;
+                }
+                clearConsole();
+                renderEventDetailsCard(selected);
+
+                List<EventRegistration> participants = eventService.getEventParticipants(officer, eventId);
+                System.out.println(ConsoleTheme.cyan("  REGISTERED STUDENTS (" + participants.size() + "):"));
+                System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+                if (participants.isEmpty()) {
+                    System.out.println("  No students registered for this event yet.");
+                } else {
+                    System.out.printf("  %-5s | %-11s | %-18s | %-10s | %-6s%n",
+                            "RegID", "USN", "Student Name", "Status", "Skills");
+                    System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+                    for (EventRegistration r : participants) {
+                        String roll = safeValue(r.getStudentRollNumber());
+                        if (roll.length() > 11) roll = roll.substring(0, 9) + "..";
+                        String name = safeValue(r.getStudentName());
+                        if (name.length() > 18) name = name.substring(0, 15) + "...";
+                        String claimed = r.isSkillsClaimed() ? "Added" : "No";
+                        System.out.printf("  %-5d | %-11s | %-18s | %-10s | %-6s%n",
+                                r.getId(), roll, name, safeValue(r.getStatus()), claimed);
+                    }
+                }
+                System.out.println(ConsoleTheme.border("================================================================"));
+            } catch (NumberFormatException e) {
+                System.out.println(ConsoleTheme.warn("[WARN] Please enter a valid numeric Event ID."));
+            } catch (SQLException e) {
+                System.out.println(ConsoleTheme.red("[ERROR] Database error: " + e.getMessage()));
+            }
+            pauseForEnter(scanner);
+        }
+    }
+
+    private void editEventDetailsFlow(Scanner scanner, User officer) {
+        clearConsole();
+        System.out.println(ConsoleTheme.border("================================================================"));
+        System.out.println(ConsoleTheme.header("               EDIT EVENT DETAILS & STATUS"));
+        System.out.println(ConsoleTheme.border("================================================================"));
+
+        List<CompanyEvent> events;
+        try {
+            events = eventService.getAllEvents();
+        } catch (SQLException e) {
+            System.out.println(ConsoleTheme.red("[ERROR] Failed to load events: " + e.getMessage()));
+            pauseForEnter(scanner);
+            return;
+        }
+        if (events.isEmpty()) {
+            System.out.println(ConsoleTheme.warn("  No events available to edit."));
+            pauseForEnter(scanner);
+            return;
+        }
+        renderEventTable(events);
+        int eventId = readInt(scanner, "Enter Event ID to edit (0 to Cancel): ");
+        if (eventId <= 0) {
+            return;
+        }
+
+        CompanyEvent event;
+        try {
+            event = eventService.getEventById(eventId);
+        } catch (SQLException e) {
+            System.out.println(ConsoleTheme.red("[ERROR] Failed to load event: " + e.getMessage()));
+            pauseForEnter(scanner);
+            return;
+        }
+        if (event == null) {
+            System.out.println(ConsoleTheme.warn("[WARN] Event ID " + eventId + " not found."));
+            pauseForEnter(scanner);
+            return;
+        }
+
+        System.out.println(ConsoleTheme.cyan("  Press ENTER to keep existing value:"));
+        event.setTitle(promptKeepExisting(scanner, "Event Title", event.getTitle()));
+        event.setEventType(promptKeepExisting(scanner, "Event Type", event.getEventType()));
+        event.setDescription(promptKeepExisting(scanner, "Description", event.getDescription()));
+        event.setEventDate(promptKeepExisting(scanner, "Event Date", event.getEventDate()));
+        event.setEventTime(promptKeepExisting(scanner, "Event Time", event.getEventTime()));
+        event.setVenue(promptKeepExisting(scanner, "Venue", event.getVenue()));
+        event.setMode(promptKeepExisting(scanner, "Mode", event.getMode()));
+        event.setSpeaker(promptKeepExisting(scanner, "Speaker", event.getSpeaker()));
+        String seatsStr = promptKeepExisting(scanner, "Max Seats", String.valueOf(event.getMaxSeats()));
+        String statusStr = promptKeepExisting(scanner, "Status (OPEN/COMP/CANC)", event.getStatus()).toUpperCase(Locale.ROOT);
+        if ("COMP".equals(statusStr)) statusStr = "COMPLETED";
+        if ("CANC".equals(statusStr)) statusStr = "CANCELLED";
+        String skillsStr = promptKeepExisting(scanner, "Skills Taught", String.join(", ", event.getSkillsTaught()));
+
+        try {
+            event.setMaxSeats(Integer.parseInt(seatsStr));
+            event.setStatus(statusStr);
+            List<String> updatedSkills = ValidationUtil.parseCommaSeparatedList(skillsStr);
+            eventService.updateEvent(officer, event, updatedSkills);
+            System.out.println(ConsoleTheme.success("\n[SUCCESS] Event #" + event.getId() + " updated successfully!"));
+        } catch (Exception e) {
+            System.out.println(ConsoleTheme.red("\n[ERROR] Update failed: " + e.getMessage()));
+        }
+        pauseForEnter(scanner);
+    }
+
+    private void manageEventParticipantsFlow(Scanner scanner, User officer) {
+        clearConsole();
+        System.out.println(ConsoleTheme.border("================================================================"));
+        System.out.println(ConsoleTheme.header("             MANAGE EVENT PARTICIPANTS & ATTENDANCE"));
+        System.out.println(ConsoleTheme.border("================================================================"));
+
+        int eventId = readInt(scanner, "Enter Event ID (0 to Cancel): ");
+        if (eventId <= 0) {
+            return;
+        }
+
+        try {
+            List<EventRegistration> participants = eventService.getEventParticipants(officer, eventId);
+            if (participants.isEmpty()) {
+                System.out.println(ConsoleTheme.warn("  No registered students found for Event #" + eventId + "."));
+                pauseForEnter(scanner);
+                return;
+            }
+            System.out.printf("  %-5s | %-11s | %-18s | %-12s%n", "RegID", "USN", "Student Name", "Status");
+            System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+            for (EventRegistration r : participants) {
+                String roll = safeValue(r.getStudentRollNumber());
+                if (roll.length() > 11) roll = roll.substring(0, 9) + "..";
+                String name = safeValue(r.getStudentName());
+                if (name.length() > 18) name = name.substring(0, 15) + "...";
+                System.out.printf("  %-5d | %-11s | %-18s | %-12s%n",
+                        r.getId(), roll, name, safeValue(r.getStatus()));
+            }
+            System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+
+            int regId = readInt(scanner, "Enter Reg ID to update (0 to Cancel): ");
+            if (regId <= 0) {
+                return;
+            }
+            System.out.println("  1. REGISTERED | 2. ATTENDED | 3. COMPLETED | 4. CANCELLED");
+            int stChoice = readInt(scanner, "Choose status (1-4): ");
+            String[] statuses = { "REGISTERED", "ATTENDED", "COMPLETED", "CANCELLED" };
+            if (stChoice < 1 || stChoice > statuses.length) {
+                System.out.println(ConsoleTheme.warn("[WARN] Invalid status selection."));
+                pauseForEnter(scanner);
+                return;
+            }
+            if (eventService.updateParticipantStatus(officer, regId, statuses[stChoice - 1])) {
+                System.out.println(ConsoleTheme.success("\n[SUCCESS] Registration #" + regId + " updated to " + statuses[stChoice - 1] + "."));
+            } else {
+                System.out.println(ConsoleTheme.warn("\n[WARN] Registration #" + regId + " not found."));
+            }
+        } catch (Exception e) {
+            System.out.println(ConsoleTheme.red("\n[ERROR] " + e.getMessage()));
+        }
+        pauseForEnter(scanner);
+    }
+
+    private void registerNewCompanyFlow(Scanner scanner) {
+        clearConsole();
+        System.out.println(ConsoleTheme.border("================================================================"));
+        System.out.println(ConsoleTheme.header("                REGISTER NEW PARTNER COMPANY"));
+        System.out.println(ConsoleTheme.border("================================================================"));
+        String name = readNonEmptyString(scanner, "Company Name   : ");
+        String industry = readNonEmptyString(scanner, "Industry       : ");
+        String email = readNonEmptyString(scanner, "Contact Email  : ");
+        String location = readNonEmptyString(scanner, "Location       : ");
+        String website = readString(scanner, "Website (opt.) : ");
+
+        if (!ValidationUtil.isValidEmail(email)) {
+            System.out.println(ConsoleTheme.red("\n[ERROR] Invalid email format."));
+            pauseForEnter(scanner);
+            return;
+        }
+        try {
+            Company company = companyDAO.createCompany(new Company(name, industry, email, location, website));
+            System.out.println(ConsoleTheme.success("\n[SUCCESS] Company '" + company.getName() + "' registered with ID #" + company.getId() + "!"));
+        } catch (SQLException e) {
+            System.out.println(ConsoleTheme.red("\n[ERROR] Could not register company: " + e.getMessage()));
+        }
+        pauseForEnter(scanner);
+    }
+
+    private void renderEventTable(List<CompanyEvent> events) {
+        System.out.printf("%-3s | %-18s | %-15s | %-10s | %-6s%n",
+                "ID", "Event Title", "Company", "Date", "Seats");
+        System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+        for (CompanyEvent e : events) {
+            String title = safeValue(e.getTitle());
+            if (title.length() > 18) title = title.substring(0, 15) + "...";
+            String comp = safeValue(e.getCompanyName());
+            if (comp.length() > 15) comp = comp.substring(0, 12) + "...";
+            String date = safeValue(e.getEventDate());
+            if (date.length() > 10) date = date.substring(0, 10);
+            String seats = e.getRegisteredCount() + "/" + e.getMaxSeats();
+            System.out.printf("%-3d | %-18s | %-15s | %-10s | %-6s%n",
+                    e.getId(), title, comp, date, seats);
+        }
+        System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+    }
+
+    private void renderEventDetailsCard(CompanyEvent event) {
+        System.out.println(ConsoleTheme.border("================================================================"));
+        System.out.println(ConsoleTheme.header("                  COMPANY EVENT INFORMATION"));
+        System.out.println(ConsoleTheme.border("================================================================"));
+        printProfileField("Event ID", String.valueOf(event.getId()));
+        printProfileField("Event Title", safeValue(event.getTitle()));
+        printProfileField("Hosted By", safeValue(event.getCompanyName()));
+        printProfileField("Event Type", safeValue(event.getEventType()));
+        printProfileField("Event Date", safeValue(event.getEventDate()));
+        printProfileField("Event Time", safeValue(event.getEventTime()));
+        printProfileField("Venue", safeValue(event.getVenue()));
+        printProfileField("Mode", safeValue(event.getMode()));
+        printProfileField("Speaker / Host", safeValue(event.getSpeaker()));
+        printProfileField("Seats Filled", event.getRegisteredCount() + " / " + event.getMaxSeats());
+        printProfileField("Status", safeValue(event.getStatus()));
+        printProfileField("Eligibility", "OPEN TO ALL STUDENTS (No Cutoff)");
+        String skills = event.getSkillsTaught().isEmpty() ? "General Learning" : String.join(", ", event.getSkillsTaught());
+        printProfileField("Skills You Learn", skills);
+        printProfileField("Description", safeValue(event.getDescription()));
     }
 
     // =========================================================================
